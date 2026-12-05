@@ -10,6 +10,8 @@ profile.md および docs/architecture.md の出力契約に従い、以下を�
   - G04: 各コンボ・主力技・セットプレイに「いつ狙うか」と「繋ぐコツ / コツ」が抜けていないか
   - G05: 公式URLの記載および（キャッシュがある場合）最新パッチバージョンとの鮮度一致
   - G06: モダン不可技（表で ❌ 不可 と明記された技）がルート行に未翻訳混入していないか
+  - G07: コンボルート・カード内に中略（`...` / `…`）や「〜等で伸ばす」「概要のみ」等のぼかし表現がないか
+  - G08: 優先度Bカードの最低件数（3件以上）・具体的コマンドルート・詳しい成立条件・コツ／失敗対策・記述密度チェック
 
 Usage:
     python app/policies/validate_combo_guide.py combos/aki.md
@@ -364,6 +366,240 @@ def check_omitted_moves_not_in_routes(lines: list[str], rel_path: str) -> list[D
     return diags
 
 
+VAGUE_ROUTE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("中略記号 '...'", re.compile(r"\.\.\.")),
+    ("中略記号 '…'", re.compile(r"…")),
+    ("ぼかし表現（空中追撃のみ）", re.compile(r"＞\s*空中追撃(?:（[^＞]*等[^）]*）)?(?:\s|`|$)")),
+    ("ぼかし表現（追撃のみ）", re.compile(r"＞\s*追撃(?:（[^）]*）)?(?:\s|`|$)")),
+    ("ぼかし表現（再拾いのみ）", re.compile(r"＞\s*再拾い(?:\s|＞|`|$)")),
+]
+
+VAGUE_BODY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("概要逃げ（概要のみ/概要だけ）", re.compile(r"概要のみ|概要だけ")),
+    ("ぼかし表現（等で伸ばす/などで伸ばす/〜で伸ばす）", re.compile(r"(?:等|など|〜)で伸ばす")),
+    ("ぼかし表現（等から追撃/などから追撃）", re.compile(r"(?:等|など)から追撃")),
+    ("省略逃げ（詳細は省略/手順は省略/割愛）", re.compile(r"詳細は省略|手順は省略|レシピは割愛|詳細は割愛")),
+]
+
+MIN_PRIORITY_B_CARDS = 3
+MIN_PRIORITY_B_CHARS = 160
+
+
+def _collect_priority_blocks(
+    lines: list[str],
+) -> list[dict[str, Any]]:
+    """セクション6〜10の優先度ラベル付きカードブロックを構造化して収集する。"""
+    blocks: list[dict[str, Any]] = []
+    in_checked_area = False
+    current_sec = ""
+
+    block_start: int | None = None
+    block_tier = ""
+    block_header = ""
+    block_indent = 0
+    block_sec = ""
+    block_lines: list[tuple[int, str]] = []
+
+    item_priority_re = re.compile(r"^(\s*)(?:-\s+|\d+\.\s+)\*\*【優先度([SAB])】")
+
+    def _flush() -> None:
+        nonlocal block_start
+        if block_start is None:
+            return
+        blocks.append(
+            {
+                "start_line": block_start,
+                "tier": block_tier,
+                "header": block_header,
+                "section": block_sec,
+                "lines": list(block_lines),
+            }
+        )
+        block_start = None
+
+    for idx, line in enumerate(lines, start=1):
+        if re.match(r"^##\s+.*(主力技|始動別コンボ|画面端コンボ|最大リターン|起き攻め)", line):
+            _flush()
+            in_checked_area = True
+            current_sec = line.strip()
+            continue
+        if re.match(r"^##\s+.*参照ソース", line):
+            _flush()
+            in_checked_area = False
+            continue
+        if not in_checked_area:
+            continue
+
+        if line.startswith("#") or line.startswith("|") or line.strip() == "---":
+            _flush()
+            continue
+
+        m = item_priority_re.match(line)
+        if m:
+            _flush()
+            block_start = idx
+            block_indent = len(m.group(1))
+            block_tier = m.group(2)
+            block_header = line.strip()
+            block_sec = current_sec
+            block_lines = [(idx, line)]
+        elif block_start is not None:
+            bullet_m = re.match(r"^(\s*)(?:-\s+|\d+\.\s+)", line)
+            if bullet_m and len(bullet_m.group(1)) <= block_indent:
+                _flush()
+            else:
+                block_lines.append((idx, line))
+
+    _flush()
+    return blocks
+
+
+def check_vague_omissions(lines: list[str], rel_path: str) -> list[Diagnostic]:
+    """G07: コンボルート・カード内の中略（...）やぼかし表現を機械検出する。"""
+    diags: list[Diagnostic] = []
+    blocks = _collect_priority_blocks(lines)
+
+    for blk in blocks:
+        for line_no, line in blk["lines"]:
+            # ルート行（本命ルート / 簡易代用 / ルート）の中略・ぼかしチェック
+            if re.search(r"(?:本命ルート|簡易代用|ルート)(?:（[^）]+）)?[：:]", line):
+                for label, pat in VAGUE_ROUTE_PATTERNS:
+                    if pat.search(line):
+                        diags.append(
+                            Diagnostic(
+                                rule_id="G07_NO_VAGUE_OMISSIONS",
+                                severity="ERROR",
+                                file=rel_path,
+                                line=line_no,
+                                message=(
+                                    f"コンボルートに曖昧な省略（{label}）が含まれています。"
+                                    "具体的な始動・全段コマンドを明記してください。"
+                                ),
+                            )
+                        )
+            # カード全体での概要逃げ・ぼかし表現チェック
+            for label, pat in VAGUE_BODY_PATTERNS:
+                if pat.search(line):
+                    diags.append(
+                        Diagnostic(
+                            rule_id="G07_NO_VAGUE_OMISSIONS",
+                            severity="ERROR",
+                            file=rel_path,
+                            line=line_no,
+                            message=(
+                                f"カード内に手抜き・ぼかし表現（{label}）が含まれています。"
+                                "具体的な手順・条件・対策を書き切ってください。"
+                            ),
+                        )
+                    )
+    return diags
+
+
+def check_priority_b_quality(
+    lines: list[str], rel_path: str
+) -> tuple[list[Diagnostic], int]:
+    """G08: 優先度Bカードの最低件数・具体コマンド・成立条件・失敗対策・記述密度を検証する。"""
+    diags: list[Diagnostic] = []
+    blocks = _collect_priority_blocks(lines)
+    b_blocks = [b for b in blocks if b["tier"] == "B"]
+
+    if len(b_blocks) < MIN_PRIORITY_B_CARDS:
+        diags.append(
+            Diagnostic(
+                rule_id="G08_PRIORITY_B_QUALITY",
+                severity="ERROR",
+                file=rel_path,
+                line=1,
+                message=(
+                    f"優先度Bのコンボ／セットプレイカードが {len(b_blocks)} 件しかありません"
+                    f"（最低 {MIN_PRIORITY_B_CARDS} 件以上必要）。"
+                    "キャラの代名詞・最大ポテンシャルを補填してください。"
+                ),
+            )
+        )
+
+    for blk in b_blocks:
+        start_line = blk["start_line"]
+        header = blk["header"][:60]
+        body_lines = [text for _, text in blk["lines"][1:]]
+        body_text = "\n".join(body_lines)
+        body_compact_len = len(re.sub(r"\s+", "", body_text))
+        is_setplay = "起き攻め" in blk["section"] and "攻め方" in body_text
+
+        # 1. 具体的なコマンドルート（または攻め方）とバッククォート表記
+        has_route_field = bool(
+            re.search(r"(?:本命ルート|ルート|攻め方)(?:（[^）]+）)?[：:]", body_text)
+        )
+        has_code_cmd = bool(re.search(r"`[^`]+`", body_text))
+        if not has_route_field or not has_code_cmd:
+            diags.append(
+                Diagnostic(
+                    rule_id="G08_PRIORITY_B_QUALITY",
+                    severity="ERROR",
+                    file=rel_path,
+                    line=start_line,
+                    message=(
+                        f"優先度Bカードに具体的なコマンドルート（バッククォート表記）が不足しています: {header}"
+                    ),
+                )
+            )
+
+        # 2. 詳しい成立条件
+        if "詳しい成立条件" not in body_text:
+            diags.append(
+                Diagnostic(
+                    rule_id="G08_PRIORITY_B_QUALITY",
+                    severity="ERROR",
+                    file=rel_path,
+                    line=start_line,
+                    message=f"優先度Bカードに「詳しい成立条件」がありません: {header}",
+                )
+            )
+
+        # 3. 成功させるコツと失敗対策（コンボカードは必須、起き攻めカードは詳細なコツも許容）
+        has_fail_tips = "成功させるコツと失敗対策" in body_text
+        has_basic_tips = ("繋ぐコツ" in body_text) or ("コツ：" in body_text) or ("コツ:" in body_text)
+        if not is_setplay and not has_fail_tips:
+            diags.append(
+                Diagnostic(
+                    rule_id="G08_PRIORITY_B_QUALITY",
+                    severity="ERROR",
+                    file=rel_path,
+                    line=start_line,
+                    message=(
+                        f"優先度Bコンボカードに「成功させるコツと失敗対策」がありません: {header}"
+                    ),
+                )
+            )
+        elif is_setplay and not (has_fail_tips or has_basic_tips):
+            diags.append(
+                Diagnostic(
+                    rule_id="G08_PRIORITY_B_QUALITY",
+                    severity="ERROR",
+                    file=rel_path,
+                    line=start_line,
+                    message=f"優先度Bセットプレイカードに具体的なコツ・対策がありません: {header}",
+                )
+            )
+
+        # 4. 記述密度（極端に短い簡略化カードを防ぐ）
+        if body_compact_len < MIN_PRIORITY_B_CHARS:
+            diags.append(
+                Diagnostic(
+                    rule_id="G08_PRIORITY_B_QUALITY",
+                    severity="ERROR",
+                    file=rel_path,
+                    line=start_line,
+                    message=(
+                        f"優先度Bカードの記述が短すぎます（{body_compact_len}文字 / 最低{MIN_PRIORITY_B_CHARS}文字）。"
+                        f"簡略化せず手順・条件・失敗対策を具体的に書いてください: {header}"
+                    ),
+                )
+            )
+
+    return diags, len(b_blocks)
+
+
 def validate_file(path: Path) -> dict[str, Any]:
     rel_path = str(path.relative_to(REPO_ROOT)) if path.is_relative_to(REPO_ROOT) else str(path)
     slug = path.stem.lower()
@@ -379,6 +615,9 @@ def validate_file(path: Path) -> dict[str, Any]:
     diagnostics.extend(s_diags)
     diagnostics.extend(check_freshness_and_sources(lines, rel_path, slug))
     diagnostics.extend(check_omitted_moves_not_in_routes(lines, rel_path))
+    diagnostics.extend(check_vague_omissions(lines, rel_path))
+    b_diags, priority_b_card_count = check_priority_b_quality(lines, rel_path)
+    diagnostics.extend(b_diags)
 
     errors = [d for d in diagnostics if d.severity == "ERROR"]
     warnings = [d for d in diagnostics if d.severity == "WARN"]
@@ -392,6 +631,7 @@ def validate_file(path: Path) -> dict[str, Any]:
         "metrics": {
             "priority_counts": priority_counts,
             "checked_combo_and_setplay_blocks": checked_blocks,
+            "priority_b_card_count": priority_b_card_count,
         },
         "diagnostics": [asdict(d) for d in diagnostics],
     }
