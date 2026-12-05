@@ -1480,7 +1480,14 @@ def build_html(entries: list[dict[str, Any]]) -> str:
             f"</header>"
             f'{e["quick_ref_html"]}'
             f'{e["tools_html"]}'
-            f'<div class="doc-content" data-view-panel="full">{e["body_html"]}</div>'
+            f'<div class="doc-content" data-view-panel="full">'
+            f'<div class="filter-focus-banner" data-filter-banner="{slug}"></div>'
+            f'{e["body_html"]}'
+            f'<div class="filter-empty-state" data-filter-empty="{slug}">'
+            f'<p>現在の絞り込み条件に一致するコンボ／セットプレイはありません。</p>'
+            f'<button class="reset-filter-btn" type="button" data-reset-filters="true">✕ 絞り込みをすべて解除</button>'
+            f"</div>"
+            f"</div>"
             f"</section>"
         )
 
@@ -2141,6 +2148,94 @@ def build_html(entries: list[dict[str, Any]]) -> str:
 
     .hidden-by-filter {{
       display: none !important;
+    }}
+    .hidden-empty-heading {{
+      display: none !important;
+    }}
+
+    /* Filter Focus Mode: show only matching combo/setplay cards + their parent headings */
+    .filter-focus-banner {{
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      margin: 0 0 18px;
+      padding: 11px 14px;
+      border-radius: 11px;
+      background: rgba(37, 99, 235, 0.14);
+      border: 1px solid rgba(96, 165, 250, 0.45);
+      color: #e0f2fe;
+      font-size: 0.88rem;
+    }}
+    .doc-content.filter-focus-mode .filter-focus-banner {{
+      display: flex;
+    }}
+    .filter-focus-left {{
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 8px;
+    }}
+    .filter-focus-count {{
+      font-weight: 800;
+      font-size: 0.96rem;
+      color: #f8fafc;
+    }}
+    .filter-focus-chip {{
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid rgba(96, 165, 250, 0.38);
+      color: #bae6fd;
+    }}
+    .reset-filter-btn {{
+      min-height: 36px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      background: rgba(239, 68, 68, 0.14);
+      color: #fecaca;
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      touch-action: manipulation;
+    }}
+    .reset-filter-btn:hover {{
+      background: rgba(239, 68, 68, 0.25);
+    }}
+    .filter-empty-state {{
+      display: none;
+      text-align: center;
+      padding: 28px 16px;
+      border-radius: 12px;
+      background: var(--bg-surface);
+      border: 1px dashed var(--border);
+      color: var(--text-muted);
+    }}
+    .filter-empty-state.show {{
+      display: block;
+    }}
+    .filter-empty-state p {{
+      margin: 0 0 12px;
+      font-size: 0.92rem;
+    }}
+    .doc-content.filter-focus-mode > .doc-p,
+    .doc-content.filter-focus-mode > .doc-list,
+    .doc-content.filter-focus-mode > .table-wrap,
+    .doc-content.filter-focus-mode > .section-divider,
+    .doc-content.filter-focus-mode > .tier-section-block,
+    .doc-content.filter-focus-mode > .doc-h4 {{
+      display: none !important;
+    }}
+    .doc-content.filter-focus-mode > .doc-h2 {{
+      margin-top: 22px;
+    }}
+    .doc-content.filter-focus-mode > .doc-h2:first-of-type {{
+      margin-top: 4px;
     }}
 
     .portal-footer {{
@@ -3721,11 +3816,34 @@ def build_html(entries: list[dict[str, Any]]) -> str:
         return list.includes(activeTagFilter);
       }}
 
+      function resetAllFilters() {{
+        activeFilter = "ALL";
+        activeMasteryFilter = "ALL";
+        activeTagFilter = "ALL";
+        searchQuery = "";
+        if (searchInput) searchInput.value = "";
+        filterButtons.forEach((b) => b.classList.toggle("active", b.dataset.filter === "ALL"));
+        masteryFilterButtons.forEach((b) =>
+          b.classList.toggle("active", b.dataset.masteryFilter === "ALL")
+        );
+        tagFilterButtons.forEach((b) =>
+          b.classList.toggle("active", b.dataset.tagFilter === "ALL")
+        );
+        applyFilters();
+      }}
+
       function applyFilters() {{
         const panel = document.querySelector(`.char-panel[data-panel-for="${{activeChar}}"]`);
         if (!panel) return;
+        const docContent = panel.querySelector(".doc-content");
 
         const q = searchQuery.trim().toLowerCase();
+        const isDefault =
+          activeFilter === "ALL" &&
+          activeMasteryFilter === "ALL" &&
+          activeTagFilter === "ALL" &&
+          !q;
+
         const tierEls = panel.querySelectorAll("[data-tier]");
         let visibleCards = 0;
         let totalCards = 0;
@@ -3749,15 +3867,77 @@ def build_html(entries: list[dict[str, Any]]) -> str:
           if (isCard && ok) visibleCards++;
         }});
 
-        const isDefault =
-          activeFilter === "ALL" &&
-          activeMasteryFilter === "ALL" &&
-          activeTagFilter === "ALL" &&
-          !q;
+        if (docContent) {{
+          docContent.classList.toggle("filter-focus-mode", !isDefault);
+          const children = Array.from(docContent.children);
+          if (isDefault) {{
+            children.forEach((ch) => ch.classList.remove("hidden-empty-heading"));
+          }} else {{
+            // 該当カードが1件以上ある H2 / H3 見出しだけを表示し、非対象セクションの見出しを自動で隠す
+            let lastH2 = null;
+            let lastH3 = null;
+            let h2HasCard = false;
+            let h3HasCard = false;
+
+            const flushH3 = () => {{
+              if (lastH3) lastH3.classList.toggle("hidden-empty-heading", !h3HasCard);
+              lastH3 = null;
+              h3HasCard = false;
+            }};
+            const flushH2 = () => {{
+              flushH3();
+              if (lastH2) lastH2.classList.toggle("hidden-empty-heading", !h2HasCard);
+              lastH2 = null;
+              h2HasCard = false;
+            }};
+
+            children.forEach((ch) => {{
+              if (ch.classList.contains("doc-h2")) {{
+                flushH2();
+                lastH2 = ch;
+              }} else if (ch.classList.contains("doc-h3")) {{
+                flushH3();
+                lastH3 = ch;
+              }} else if (
+                ch.classList.contains("combo-card") &&
+                !ch.classList.contains("hidden-by-filter")
+              ) {{
+                h2HasCard = true;
+                h3HasCard = true;
+              }}
+            }});
+            flushH2();
+          }}
+
+          const banner = docContent.querySelector(`[data-filter-banner="${{activeChar}}"]`);
+          const emptyBox = docContent.querySelector(`[data-filter-empty="${{activeChar}}"]`);
+          if (banner && !isDefault) {{
+            const chips = [];
+            if (activeFilter === "S") chips.push("優先度Sのみ");
+            else if (activeFilter === "SA") chips.push("優先度S＋A");
+            else if (activeFilter === "B") chips.push("優先度Bのみ");
+            if (activeMasteryFilter === "unmastered") chips.push("未習得のみ");
+            else if (activeMasteryFilter === "practicing") chips.push("🔥 練習中");
+            else if (activeMasteryFilter === "mastered") chips.push("✅ 実戦OK");
+            if (activeTagFilter !== "ALL") chips.push(`状況: ${{activeTagFilter}}`);
+            if (q) chips.push(`検索: "${{searchQuery.trim()}}"`);
+
+            banner.innerHTML =
+              `<div class="filter-focus-left">` +
+              `<span class="filter-focus-count">🔍 絞り込み中：${{visibleCards}}件（全${{totalCards}}件中）</span>` +
+              chips.map((c) => `<span class="filter-focus-chip">${{escHtml(c)}}</span>`).join("") +
+              `</div>` +
+              `<button class="reset-filter-btn" type="button" data-reset-filters="true">✕ すべて表示に戻す</button>`;
+          }}
+          if (emptyBox) {{
+            emptyBox.classList.toggle("show", !isDefault && visibleCards === 0);
+          }}
+        }}
+
         if (isDefault) {{
           filterStatus.textContent = `コンボ/セットプレイ全 ${{totalCards}} 件`;
         }} else {{
-          filterStatus.textContent = `${{visibleCards}} / ${{totalCards}} 件表示中`;
+          filterStatus.textContent = `絞り込み中：${{visibleCards}}件`;
         }}
       }}
 
@@ -3781,11 +3961,25 @@ def build_html(entries: list[dict[str, Any]]) -> str:
       tocLinks.forEach((link) => {{
         link.addEventListener("click", () => {{
           if (activeViewMode !== "full") setViewMode("full");
+          if (
+            activeFilter !== "ALL" ||
+            activeMasteryFilter !== "ALL" ||
+            activeTagFilter !== "ALL" ||
+            searchQuery.trim()
+          ) {{
+            resetAllFilters();
+          }}
           if (isMobileViewport()) closeDrawer();
         }});
       }});
 
       document.addEventListener("click", (e) => {{
+        const resetBtn = e.target.closest("[data-reset-filters]");
+        if (resetBtn) {{
+          resetAllFilters();
+          return;
+        }}
+
         const masteryBtn = e.target.closest("[data-mastery-btn]");
         if (masteryBtn) {{
           const cid = masteryBtn.dataset.masteryBtn;
