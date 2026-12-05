@@ -1,0 +1,23 @@
+# キャッシュ・一次取得データ（公開不要）
+data/cache/
+
+# Python キャッシュ・仮想環境
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# 環境変数・秘密情報
+.env
+.env.*
+
+# OS・エディタ一時ファイル
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+*.log
+*.swp
+*~
