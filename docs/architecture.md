@@ -69,8 +69,11 @@ User Input (character_name)
  ▼ (PASS直後に必ず自動実行)
 [Node 5: build_portal_html]                 # Script: build_portal.py
  │  └─ combos/*.md 全キャラ分を読み込み、プロジェクト直下 index.html を最新化
+ ▼ (更新完了後に自動実行)
+[Node 6: auto_publish_github_pages]         # Git: data/cache 除外確認 → commit & push origin main
+ │  └─ ガイド・ポータル・ツール等の変更を自動で GitHub / GitHub Pages へ公開反映
  ▼
-完了報告（combos/<slug>.md & index.html）
+完了報告（combos/<slug>.md, index.html, コミットハッシュ & Pages URL）
 ```
 
 ---

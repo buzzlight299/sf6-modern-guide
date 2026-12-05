@@ -71,6 +71,7 @@ Agent system = Model + Tools + State + Control flow + Guardrails + Evals
 - 最小の設計から始め、測定可能な理由があるときだけ複雑さを追加する。
 - コードや設計を変更する前に、関連するドキュメント（`profile.md`, `docs/architecture.md`）を確認する。
 - 秘密情報や未マスクの機微データをプロンプトやログに含めない。
+- **GitHub 自動反映ルール（ユーザー事前承認済み）**: ガイド・ポータル・スクリプト・設計ドキュメント等になんらかの更新を行った際は、必要な品質検証（`validate_combo_guide.py` / `build_portal.py` 等）を通過させ、不要なキャッシュ（`data/cache/`）や機微情報が含まれていないことを確認したうえで、確認を待たずに **自動で `git add -A` → `git commit` → `git push origin main` まで実行して GitHub / GitHub Pages へ反映** すること。
 
 ### スト6 キャラ調査・更新時の必須自動実行手順（新キャラ生成・刷新フロー）
 
@@ -103,9 +104,9 @@ Agent system = Model + Tools + State + Control flow + Guardrails + Evals
    python app/tools/build_portal.py
    ```
    - `combos/*.md` 全キャラ分を読み込み、プロジェクト直下の `index.html` を自動で最新化する。
-6. **ポータル更新後（GitHub Pages への反映）**:
-   - `build_portal.py` で `index.html` を更新したら、完了報告の中で **「GitHubへ反映（commit & push）しますか？」** とユーザーに確認する（ユーザーから事前に一括プッシュの指示がある場合はそのまま実行する）。
-   - 承認・指示があったら、不要なキャッシュ（`data/cache/`）が `.gitignore` で除外されていることを確認したうえで、以下をワンステップで実行し、GitHub Pages の公開状態を最新化する。
+6. **ポータル更新後（GitHub Pages への自動反映）**:
+   - `build_portal.py` で `index.html` を更新したあと（およびその他コード・ドキュメントの更新完了時）は、確認を挟まず **自動で GitHub（`origin main`）へ反映** する。
+   - 不要なキャッシュ（`data/cache/`）や機微情報が `.gitignore` で除外されていることを `git diff --cached --name-only` 等で確認したうえで、以下を自動実行して GitHub Pages の公開状態を最新化する。
    ```powershell
    git add -A
    git commit -m "Update SF6 Modern guide & portal"
